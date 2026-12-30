@@ -27,7 +27,7 @@ public final class ZPPReplay extends JavaPlugin {
     /** Bump with config.yml VERSION when keys are added; missing keys are copied, existing values kept. */
     private static final int CONFIG_VERSION = 5;
     /** Bump with messages.yml VERSION. */
-    private static final int MESSAGES_VERSION = 9;
+    private static final int MESSAGES_VERSION = 10;
 
     @Getter
     private static ZPPReplay instance;
@@ -113,6 +113,7 @@ public final class ZPPReplay extends JavaPlugin {
                 stored.set(key, null);
             }
         }
+        if (from < 10) stored.set("REPLAY.MENU-ITEM-LORE", null);
         try (InputStream resource = getResource("messages.yml")) {
             if (resource != null) {
                 stored.setDefaults(YamlConfiguration.loadConfiguration(new InputStreamReader(resource, StandardCharsets.UTF_8)));

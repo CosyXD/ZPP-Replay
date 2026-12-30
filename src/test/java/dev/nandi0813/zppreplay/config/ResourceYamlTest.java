@@ -50,6 +50,7 @@ class ResourceYamlTest {
         for (String key : REPLAY_KEYS) {
             assertTrue(messages.contains(key), key);
         }
+        assertTrue(messages.getStringList("REPLAY.MENU-ITEM-LORE").stream().anyMatch(line -> line.contains("<id>")));
     }
 
     @Test

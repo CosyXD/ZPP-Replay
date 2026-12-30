@@ -137,6 +137,7 @@ public final class ReplayMenu implements InventoryHolder {
                 Placeholder.unparsed("players", String.join(", ", names)),
                 Placeholder.unparsed("type", entry.type()),
                 Placeholder.unparsed("arena", entry.arena()),
+                Placeholder.unparsed("id", entry.id()),
                 Placeholder.unparsed("date", date)));
         for (int i = 0; i < names.size() && i < MAX_PLAYER_LINES; i++) {
             lore.add(messages.get("REPLAY.MENU-ITEM-PLAYER", Placeholder.unparsed("name", names.get(i))));
