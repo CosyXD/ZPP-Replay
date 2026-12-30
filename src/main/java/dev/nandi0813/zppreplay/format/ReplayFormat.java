@@ -28,6 +28,14 @@ public final class ReplayFormat {
     public static final byte ACTOR = 15;
     public static final byte EQUIP_PATCH = 16;
 
+    public static final int EFFECT_POTION_SPLASH = 0;
+    public static final int EFFECT_EXPLOSION = 1;
+    public static final int EFFECT_ATTACK_WEAK = 2;
+    public static final int EFFECT_ATTACK_STRONG = 3;
+    public static final int EFFECT_ATTACK_KNOCKBACK = 4;
+    public static final int EFFECT_ATTACK_CRIT = 5;
+    public static final int EFFECT_ATTACK_SWEEP = 6;
+
     private ReplayFormat() {
     }
 

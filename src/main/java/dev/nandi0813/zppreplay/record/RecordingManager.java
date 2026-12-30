@@ -12,8 +12,10 @@ import dev.nandi0813.zppreplay.ZPPReplay;
 import dev.nandi0813.zppreplay.config.ReplaySettings;
 import dev.nandi0813.zppreplay.storage.ReplayStore;
 import io.papermc.paper.event.player.PlayerInventorySlotChangeEvent;
+import io.papermc.paper.event.player.PrePlayerAttackEntityEvent;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -50,9 +52,12 @@ import org.bukkit.event.block.BlockPistonExtendEvent;
 import org.bukkit.event.block.BlockPistonRetractEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.block.BlockSpreadEvent;
+import org.bukkit.event.block.FluidLevelChangeEvent;
 import org.bukkit.event.block.LeavesDecayEvent;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.EntityDamageEvent.DamageCause;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.EntitySpawnEvent;
@@ -62,11 +67,14 @@ import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.event.player.PlayerAnimationEvent;
 import org.bukkit.event.player.PlayerAnimationType;
+import org.bukkit.event.player.PlayerBucketEmptyEvent;
+import org.bukkit.event.player.PlayerBucketFillEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerItemBreakEvent;
 import org.bukkit.event.player.PlayerItemConsumeEvent;
 import org.bukkit.event.player.PlayerItemHeldEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.permissions.PermissionAttachmentInfo;
 import org.bukkit.scheduler.BukkitTask;
@@ -84,7 +92,11 @@ public final class RecordingManager implements Listener {
     private final ReplayStore store;
     private final RecordProfiler profiler;
     private final Map<Match, Recording> recordings = new IdentityHashMap<>();
+    private final Map<UUID, PreAttack> preAttacks = new HashMap<>();
     private BukkitTask ticker;
+
+    private record PreAttack(int tick, float cooldown, boolean sprinting) {
+    }
 
     public RecordingManager(ZPPReplay plugin, ReplaySettings settings, ReplayStore store, RecordProfiler profiler) {
         this.plugin = plugin;
@@ -105,6 +117,7 @@ public final class RecordingManager implements Listener {
         ticker = null;
         HandlerList.unregisterAll(this);
         recordings.clear();
+        preAttacks.clear();
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -169,6 +182,26 @@ public final class RecordingManager implements Listener {
     private void finishMatch(Match match) {
         Recording recording = recordings.remove(match);
         if (recording != null) finish(recording, Bukkit.getCurrentTick());
+        if (recordings.isEmpty()) preAttacks.clear();
+    }
+
+    @EventHandler
+    public void onQuit(PlayerQuitEvent event) {
+        preAttacks.remove(event.getPlayer().getUniqueId());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPreAttack(PrePlayerAttackEntityEvent event) {
+        if (recordings.isEmpty()) return;
+        Player attacker = event.getPlayer();
+        UUID attackerId = attacker.getUniqueId();
+        for (Recording recording : recordings.values()) {
+            if (recording.hasActor(attackerId)) {
+                preAttacks.put(attackerId, new PreAttack(Bukkit.getCurrentTick(), attacker.getAttackCooldown(),
+                        attacker.isSprinting()));
+                return;
+            }
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -187,9 +220,25 @@ public final class RecordingManager implements Listener {
     public void onDamage(EntityDamageEvent event) {
         if (!(event.getEntity() instanceof Player victim)) return;
         UUID id = victim.getUniqueId();
+        int now = Bukkit.getCurrentTick();
+        int attackKind = -1;
+        if (event instanceof EntityDamageByEntityEvent byEntity
+                && byEntity.getDamager() instanceof Player attacker
+                && (event.getCause() == DamageCause.ENTITY_ATTACK || event.getCause() == DamageCause.ENTITY_SWEEP_ATTACK)
+                && event.getFinalDamage() > 0) {
+            PreAttack pre = preAttacks.get(attacker.getUniqueId());
+            float cooldown = pre != null && pre.tick() == now ? pre.cooldown() : attacker.getAttackCooldown();
+            boolean sprinting = pre != null && pre.tick() == now ? pre.sprinting() : attacker.isSprinting();
+            attackKind = Recording.classifyAttack(event.getCause() == DamageCause.ENTITY_SWEEP_ATTACK,
+                    byEntity.isCritical(), cooldown, sprinting);
+        }
+        int recordedAttackKind = attackKind;
         for (Recording recording : recordings.values()) {
             if (!recording.hasActor(id)) continue;
-            guard(recording, () -> recording.hurt(id, Bukkit.getCurrentTick()));
+            guard(recording, () -> {
+                recording.hurt(id, now);
+                if (recordedAttackKind >= 0) recording.attackHit(id, recordedAttackKind, now);
+            });
         }
     }
 
@@ -305,6 +354,23 @@ public final class RecordingManager implements Listener {
         markAround(event.getBlockPlaced());
     }
 
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBucketEmpty(PlayerBucketEmptyEvent event) {
+        markAround(event.getBlock());
+        mark(event.getBlockClicked());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBucketFill(PlayerBucketFillEvent event) {
+        markAround(event.getBlock());
+        mark(event.getBlockClicked());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onFluidLevelChange(FluidLevelChangeEvent event) {
+        mark(event.getBlock());
+    }
+
     /** Right-clicks change block state (anchor charge, doors, trapdoors, levers, candles, cake) without a block event. */
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onInteract(PlayerInteractEvent event) {
@@ -314,6 +380,7 @@ public final class RecordingManager implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBlockFromTo(BlockFromToEvent event) {
+        mark(event.getBlock());
         mark(event.getToBlock());
     }
 
