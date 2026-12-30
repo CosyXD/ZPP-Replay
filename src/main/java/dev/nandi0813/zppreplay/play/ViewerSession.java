@@ -64,9 +64,9 @@ public final class ViewerSession {
     private final List<Rec> records;
     private final World world;
     private final BoundingBox expanded;
-    private final double centerX;
-    private final double centerY;
-    private final double centerZ;
+    private final double spawnX;
+    private final double spawnY;
+    private final double spawnZ;
     private final double originX;
     private final double originY;
     private final double originZ;
@@ -156,12 +156,13 @@ public final class ViewerSession {
         this.world = lease.getWorld();
         BoundingBox bounds = lease.getBounds();
         this.expanded = bounds.clone().expand(BOUNDS_MARGIN);
-        this.centerX = bounds.getCenterX();
-        this.centerY = bounds.getCenterY();
-        this.centerZ = bounds.getCenterZ();
         this.originX = bounds.getMinX();
         this.originY = bounds.getMinY();
         this.originZ = bounds.getMinZ();
+        double[] spawn = ViewerSpawn.find(world, bounds, records, originX, originY, originZ);
+        this.spawnX = spawn[0];
+        this.spawnY = spawn[1];
+        this.spawnZ = spawn[2];
         this.blockX = (int) Math.floor(originX);
         this.blockY = (int) Math.floor(originY);
         this.blockZ = (int) Math.floor(originZ);
@@ -176,7 +177,7 @@ public final class ViewerSession {
     public void start() {
         saved = save();
         viewer.closeInventory();
-        viewer.teleport(new Location(world, centerX, centerY, centerZ, viewer.getLocation().getYaw(),
+        viewer.teleport(new Location(world, spawnX, spawnY, spawnZ, viewer.getLocation().getYaw(),
                 viewer.getLocation().getPitch()));
         viewer.setGameMode(GameMode.ADVENTURE);
         enableFlight();
@@ -325,7 +326,7 @@ public final class ViewerSession {
     private void keepInBounds() {
         Location at = viewer.getLocation();
         if (at.getWorld() == world && expanded.contains(at.getX(), at.getY(), at.getZ())) return;
-        viewer.teleport(new Location(world, centerX, centerY, centerZ, at.getYaw(), at.getPitch()));
+        viewer.teleport(new Location(world, spawnX, spawnY, spawnZ, at.getYaw(), at.getPitch()));
     }
 
     private void actionBar() {
@@ -488,12 +489,31 @@ public final class ViewerSession {
     private void playEffect(Rec.Effect effect, boolean send) {
         if (!send) return;
         Location at = new Location(world, absX(effect.x()), absY(effect.y()), absZ(effect.z()));
-        if (effect.kind() == 0) {
-            viewer.spawnParticle(Particle.EFFECT, at, SPLASH_PARTICLES,
+        switch (effect.kind()) {
+            case ReplayFormat.EFFECT_POTION_SPLASH -> viewer.spawnParticle(Particle.EFFECT, at, SPLASH_PARTICLES,
                     new Particle.Spell(Color.fromRGB(effect.rgb()), 1f));
-        } else {
-            viewer.spawnParticle(Particle.EXPLOSION, at, 1);
-            viewer.playSound(at, Sound.ENTITY_GENERIC_EXPLODE, 1f, 1f);
+            case ReplayFormat.EFFECT_EXPLOSION -> {
+                viewer.spawnParticle(Particle.EXPLOSION, at, 1);
+                viewer.playSound(at, Sound.ENTITY_GENERIC_EXPLODE, 1f, 1f);
+            }
+            case ReplayFormat.EFFECT_ATTACK_WEAK ->
+                    viewer.playSound(at, Sound.ENTITY_PLAYER_ATTACK_WEAK, 1f, 1f);
+            case ReplayFormat.EFFECT_ATTACK_STRONG ->
+                    viewer.playSound(at, Sound.ENTITY_PLAYER_ATTACK_STRONG, 1f, 1f);
+            case ReplayFormat.EFFECT_ATTACK_KNOCKBACK -> {
+                viewer.playSound(at, Sound.ENTITY_PLAYER_ATTACK_KNOCKBACK, 1f, 1f);
+                viewer.playSound(at, Sound.ENTITY_PLAYER_ATTACK_STRONG, 1f, 1f);
+            }
+            case ReplayFormat.EFFECT_ATTACK_CRIT -> {
+                viewer.playSound(at, Sound.ENTITY_PLAYER_ATTACK_CRIT, 1f, 1f);
+                viewer.spawnParticle(Particle.CRIT, at.clone().add(0, 1.0, 0), 8, 0.25, 0.4, 0.25, 0.1);
+            }
+            case ReplayFormat.EFFECT_ATTACK_SWEEP -> {
+                viewer.playSound(at, Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1f, 1f);
+                viewer.spawnParticle(Particle.SWEEP_ATTACK, at.clone().add(0, 1.0, 0), 1);
+            }
+            default -> {
+            }
         }
     }
 

@@ -285,6 +285,24 @@ public final class Recording {
         writer.writeHurt(actor.index);
     }
 
+    /** Records a melee hit sound/particle effect at the victim's position (see {@code ReplayFormat.EFFECT_ATTACK_*}). */
+    public void attackHit(UUID victim, int effectKind, int now) throws IOException {
+        Actor actor = actorsById.get(victim);
+        if (actor == null) return;
+        stamp(now);
+        writer.writeEffect(effectKind, (float) (actor.player.getX() - originX), (float) (actor.player.getY() - originY),
+                (float) (actor.player.getZ() - originZ), 0);
+    }
+
+    /** Maps a melee hit's pre-attack cooldown, sprint state, critical and sweep flags to an EFFECT kind. */
+    static int classifyAttack(boolean sweep, boolean critical, float attackCooldown, boolean sprinting) {
+        if (sweep) return ReplayFormat.EFFECT_ATTACK_SWEEP;
+        if (critical) return ReplayFormat.EFFECT_ATTACK_CRIT;
+        boolean strong = attackCooldown > 0.9f;
+        if (strong && sprinting) return ReplayFormat.EFFECT_ATTACK_KNOCKBACK;
+        return strong ? ReplayFormat.EFFECT_ATTACK_STRONG : ReplayFormat.EFFECT_ATTACK_WEAK;
+    }
+
     /** Equipment events named these slots (bits of {@link #MAIN_HAND}..{@link #ALL_SLOTS}); checked on the next tick. */
     public void equipChanged(UUID player, int slotMask) {
         Actor actor = actorsById.get(player);
@@ -354,8 +372,8 @@ public final class Recording {
     public void potionSplashed(ThrownPotion potion, int now) throws IOException {
         if (!trackedById.containsKey(potion.getUniqueId())) return;
         stamp(now);
-        writer.writeEffect(0, (float) (potion.getX() - originX), (float) (potion.getY() - originY),
-                (float) (potion.getZ() - originZ), splashColor(potion));
+        writer.writeEffect(ReplayFormat.EFFECT_POTION_SPLASH, (float) (potion.getX() - originX),
+                (float) (potion.getY() - originY), (float) (potion.getZ() - originZ), splashColor(potion));
     }
 
     public void exploded(Entity entity, int now) throws IOException {
@@ -366,8 +384,8 @@ public final class Recording {
     public void explodedAt(Location at, int now) throws IOException {
         if (!world.equals(at.getWorld()) || !bounds.contains(at.getX(), at.getY(), at.getZ())) return;
         stamp(now);
-        writer.writeEffect(1, (float) (at.getX() - originX), (float) (at.getY() - originY),
-                (float) (at.getZ() - originZ), 0);
+        writer.writeEffect(ReplayFormat.EFFECT_EXPLOSION, (float) (at.getX() - originX),
+                (float) (at.getY() - originY), (float) (at.getZ() - originZ), 0);
     }
 
     /** Final tick, END, then hands the body to the store on the writer thread. */

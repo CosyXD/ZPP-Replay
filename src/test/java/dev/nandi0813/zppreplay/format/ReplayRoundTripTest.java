@@ -62,6 +62,10 @@ class ReplayRoundTripTest {
         expected.add(new Rec.Effect(0, 1f, 2f, 3f, 0x385DC6));
         writer.writeEffect(1, 4f, 5f, 6f, 0);
         expected.add(new Rec.Effect(1, 4f, 5f, 6f, 0));
+        for (int kind = ReplayFormat.EFFECT_ATTACK_WEAK; kind <= ReplayFormat.EFFECT_ATTACK_SWEEP; kind++) {
+            writer.writeEffect(kind, 1f, 2f, 3f, 0);
+            expected.add(new Rec.Effect(kind, 1f, 2f, 3f, 0));
+        }
         writer.writeEnd();
 
         ReplayReader.Replay replay = ReplayReader.read(ReplayWriter.file(HEADER, writer.body()));

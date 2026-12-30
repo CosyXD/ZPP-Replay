@@ -25,7 +25,7 @@ minimum corner. Angles are bytes: `(byte) Math.floorMod(Math.round(deg * 256f / 
 | 10 | ENTITY_SPAWN | varint id, UTF entity type key, float x, y, z, byte yaw, byte pitch, varint length, bytes (item bytes for items and thrown potions, else empty) |
 | 11 | ENTITY_MOVE | varint id, float x, y, z, byte yaw, byte pitch |
 | 12 | ENTITY_REMOVE | varint id |
-| 13 | EFFECT | varint kind (0 potion splash, 1 explosion), float x, y, z, then for kind 0: int rgb |
+| 13 | EFFECT | varint kind (0 potion splash, 1 explosion, 2 attack weak, 3 attack strong, 4 attack knockback, 5 attack crit, 6 attack sweep), float x, y, z, then for kind 0: int rgb |
 | 14 | ROUND | varint round |
 | 15 | ACTOR | varint index, UTF uuid, UTF name, boolean bot, UTF skin value (`""` = none), UTF skin signature |
 | 16 | EQUIP_PATCH | varint actor, byte slot, varint amount, varint damage (0 = no DAMAGE component, else damage + 1). Same item as the slot's previous EQUIP/EQUIP_PATCH; only amount and DAMAGE changed |
