@@ -28,8 +28,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Replay files in {@code <dataFolder>/replays/} plus the {@code index.json} that lists them. Files and the index are
- * written on one writer thread; index reads and id generation are synchronized and do no IO.
+ * Normal replay files in {@code <dataFolder>/replays/} and permanent copies in {@code <dataFolder>/saved-replays/}.
+ * Files and indexes are written on one writer thread; index reads and id generation are synchronized and do no IO.
  */
 public final class ReplayStore {
 
@@ -46,16 +46,21 @@ public final class ReplayStore {
 
     private final Path folder;
     private final Path indexFile;
+    private final Path savedFolder;
+    private final Path savedIndexFile;
     private final Logger logger;
     private final ExecutorService writer;
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Entry> entries = new LinkedHashMap<>();
     private final Set<String> reserved = new HashSet<>();
     private final RecordProfiler profiler;
+    private final Map<String, Entry> savedEntries = new LinkedHashMap<>();
 
     public ReplayStore(Path dataFolder, Logger logger, RecordProfiler profiler) {
         this.folder = dataFolder.resolve("replays");
         this.indexFile = folder.resolve(INDEX);
+        this.savedFolder = dataFolder.resolve("saved-replays");
+        this.savedIndexFile = savedFolder.resolve(INDEX);
         this.logger = logger;
         this.profiler = profiler;
         this.writer = Executors.newSingleThreadExecutor(task -> {
@@ -66,19 +71,30 @@ public final class ReplayStore {
         load();
     }
 
-    /** Synchronous, called once from onEnable. A missing index is empty; an unreadable one is replaced by an empty one. */
+    /** Synchronous, called once from onEnable. Missing indexes are empty; unreadable indexes are replaced by empty ones. */
     private void load() {
         try {
             Files.createDirectories(folder);
-            if (!Files.exists(indexFile)) return;
-            JSONArray array = new JSONObject(Files.readString(indexFile)).getJSONArray("replays");
-            for (int i = 0; i < array.length(); i++) {
-                Entry entry = fromJson(array.getJSONObject(i));
-                entries.put(entry.id(), entry);
-            }
+            loadIndex(indexFile, entries);
         } catch (IOException | RuntimeException e) {
             entries.clear();
             logger.warning("Could not read the replay index, starting empty: " + e.getMessage());
+        }
+        try {
+            Files.createDirectories(savedFolder);
+            loadIndex(savedIndexFile, savedEntries);
+        } catch (IOException | RuntimeException e) {
+            savedEntries.clear();
+            logger.warning("Could not read the saved replay index, starting empty: " + e.getMessage());
+        }
+    }
+
+    private static void loadIndex(Path file, Map<String, Entry> destination) throws IOException {
+        if (!Files.exists(file)) return;
+        JSONArray array = new JSONObject(Files.readString(file)).getJSONArray("replays");
+        for (int i = 0; i < array.length(); i++) {
+            Entry entry = fromJson(array.getJSONObject(i));
+            destination.put(entry.id(), entry);
         }
     }
 
@@ -87,7 +103,7 @@ public final class ReplayStore {
         String id;
         do {
             id = randomId();
-        } while (entries.containsKey(id) || !reserved.add(id));
+        } while (entries.containsKey(id) || savedEntries.containsKey(id) || !reserved.add(id));
         return id;
     }
 
@@ -97,7 +113,73 @@ public final class ReplayStore {
     }
 
     public synchronized Entry get(String id) {
-        return entries.get(id);
+        Entry entry = entries.get(id);
+        return entry != null ? entry : savedEntries.get(id);
+    }
+
+    public synchronized boolean isSaved(String id) {
+        return savedEntries.containsKey(id);
+    }
+
+    /** Archived replays, newest first. */
+    public synchronized List<Entry> savedEntries() {
+        return savedEntries.values().stream()
+                .sorted(Comparator.comparingLong(Entry::startedAt).reversed())
+                .toList();
+    }
+
+    /** Copies an existing replay to the permanent archive without changing normal retention. */
+    public CompletableFuture<Boolean> savePermanent(String id) {
+        return CompletableFuture.supplyAsync(() -> {
+            Entry source;
+            synchronized (this) {
+                source = entries.get(id);
+                if (source == null || savedEntries.containsKey(id)) return false;
+            }
+            Path target = savedFolder.resolve(id + EXTENSION);
+            Path temp = target.resolveSibling(target.getFileName() + ".tmp");
+            try {
+                Files.copy(folder.resolve(id + EXTENSION), temp, StandardCopyOption.REPLACE_EXISTING);
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                Entry archived = new Entry(source.id(), source.matchId(), source.ladder(), source.type(),
+                        source.arena(), source.startedAt(), source.durationTicks(), List.copyOf(source.participants()),
+                        List.copyOf(source.names()), List.copyOf(source.owners()));
+                synchronized (this) {
+                    Map<String, Entry> updated = new LinkedHashMap<>(savedEntries);
+                    updated.put(id, archived);
+                    writeAtomically(savedIndexFile, indexBytes(updated));
+                    savedEntries.clear();
+                    savedEntries.putAll(updated);
+                }
+                return true;
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }, writer);
+    }
+
+    /** Removes an archived replay from the saved index and then deletes its file. */
+    public CompletableFuture<Boolean> deleteSaved(String id) {
+        return CompletableFuture.supplyAsync(() -> {
+            synchronized (this) {
+                if (!savedEntries.containsKey(id)) return false;
+                Map<String, Entry> updated = new LinkedHashMap<>(savedEntries);
+                updated.remove(id);
+                try {
+                    writeAtomically(savedIndexFile, indexBytes(updated));
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+                savedEntries.clear();
+                savedEntries.putAll(updated);
+            }
+            try {
+                Files.deleteIfExists(savedFolder.resolve(id + EXTENSION));
+            } catch (IOException e) {
+                logger.warning("Could not delete saved replay " + id + ": " + e.getMessage());
+            }
+            return true;
+        }, writer);
     }
 
     /** Replays the player took part in, newest first. */
@@ -111,13 +193,19 @@ public final class ReplayStore {
     /** The replay file bytes, read on the writer thread. Fails for an unknown id. */
     public CompletableFuture<byte[]> read(String id) {
         return CompletableFuture.supplyAsync(() -> {
-            if (get(id) == null) throw new NoSuchElementException("Unknown replay " + id);
+            Entry entry = get(id);
+            if (entry == null) throw new NoSuchElementException("Unknown replay " + id);
+            Path source = isRegular(id) ? folder.resolve(id + EXTENSION) : savedFolder.resolve(id + EXTENSION);
             try {
-                return Files.readAllBytes(folder.resolve(id + EXTENSION));
+                return Files.readAllBytes(source);
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
         }, writer);
+    }
+
+    private synchronized boolean isRegular(String id) {
+        return entries.containsKey(id);
     }
 
     /** Finishes queued writes, waiting up to 10 seconds. */
@@ -189,8 +277,12 @@ public final class ReplayStore {
 
     /** Called with the lock held. */
     private byte[] indexBytes() {
+        return indexBytes(entries);
+    }
+
+    private static byte[] indexBytes(Map<String, Entry> source) {
         JSONArray array = new JSONArray();
-        for (Entry entry : entries.values()) array.put(toJson(entry));
+        for (Entry entry : source.values()) array.put(toJson(entry));
         return new JSONObject().put("replays", array).toString(2).getBytes(StandardCharsets.UTF_8);
     }
 
