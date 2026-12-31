@@ -130,9 +130,12 @@ public final class ReplayMenu implements InventoryHolder {
                 deleteSaved(player, clicked.id());
                 return;
             }
+            boolean cancelled = slot == pendingDeleteSlot;
             pendingDeleteId = null;
             pendingDeleteSlot = -1;
             draw();
+            // Any other click on the confirm item only cancels; it must not start the replay.
+            if (cancelled) return;
         }
         if (slot == PREVIOUS_SLOT && page > 0) {
             page--;
@@ -169,6 +172,7 @@ public final class ReplayMenu implements InventoryHolder {
                         entries.removeIf(entry -> entry.id().equals(id));
                         pendingDeleteId = null;
                         pendingDeleteSlot = -1;
+                        page = Math.min(page, pages(entries.size()) - 1);
                         draw();
                         plugin.getMessages().send(player, "REPLAY.SAVED-DELETED");
                     } else {

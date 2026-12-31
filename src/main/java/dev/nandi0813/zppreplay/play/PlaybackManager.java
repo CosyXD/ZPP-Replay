@@ -80,7 +80,7 @@ public final class PlaybackManager implements Listener {
             return;
         }
         boolean participant = entry.participants().contains(uuid);
-        if (!canWatch(store.isSaved(id), participant, viewer.hasPermission(WATCH_PERMISSION),
+        if (!canWatch(store.isRegular(id), store.isSaved(id), participant, viewer.hasPermission(WATCH_PERMISSION),
                 viewer.hasPermission(WATCH_OTHERS_PERMISSION), viewer.hasPermission(VIEW_SAVED_PERMISSION))) {
             messages.send(viewer, "REPLAY.NO-PERMISSION");
             return;
@@ -95,9 +95,10 @@ public final class PlaybackManager implements Listener {
                 plugin.getServer().getScheduler().runTask(plugin, () -> finishLoad(uuid, id, replay, error)));
     }
 
-    static boolean canWatch(boolean savedReplay, boolean participant, boolean watchOwn, boolean watchOthers,
-                            boolean viewSaved) {
-        return savedReplay ? viewSaved : participant && watchOwn || watchOthers;
+    /** The normal rules apply while the normal copy exists; the saved copy only adds access. */
+    static boolean canWatch(boolean regular, boolean saved, boolean participant, boolean watchOwn,
+                            boolean watchOthers, boolean viewSaved) {
+        return regular && (participant && watchOwn || watchOthers) || saved && viewSaved;
     }
 
     /** Ends the viewer's session and says so. Does nothing when the viewer is not watching. */

@@ -60,7 +60,7 @@ blocks; double-tap sneak or `/replay noclip` to get your controls back) and barr
 | `zppreplay.watch.others` | op | Watch and list replays of any player. |
 | `zppreplay.savereplay` | op | Copy a replay into permanent saved storage. |
 | `zppreplay.deletesavedreplay` | op | Delete a replay from permanent saved storage. |
-| `zppreplay.viewsavedreplay` | op | Browse and play permanently saved replays. |
+| `zppreplay.viewsavedreplay` | op | Browse and play permanently saved replays. While the normal copy still exists, the normal watch permissions also work. |
 | `zppreplay.limit.<n>` | — | Sets a player's retention to `n` replays (1–1000). The highest valid `n` wins; without it `STORAGE.DEFAULT-PER-PLAYER` applies. |
 
 ## Configuration

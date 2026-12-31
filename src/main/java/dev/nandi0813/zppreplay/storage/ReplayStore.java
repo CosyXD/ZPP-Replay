@@ -71,30 +71,42 @@ public final class ReplayStore {
         load();
     }
 
-    /** Synchronous, called once from onEnable. Missing indexes are empty; unreadable indexes are replaced by empty ones. */
+    /** Synchronous, called once from onEnable. */
     private void load() {
-        try {
-            Files.createDirectories(folder);
-            loadIndex(indexFile, entries);
-        } catch (IOException | RuntimeException e) {
-            entries.clear();
-            logger.warning("Could not read the replay index, starting empty: " + e.getMessage());
-        }
-        try {
-            Files.createDirectories(savedFolder);
-            loadIndex(savedIndexFile, savedEntries);
-        } catch (IOException | RuntimeException e) {
-            savedEntries.clear();
-            logger.warning("Could not read the saved replay index, starting empty: " + e.getMessage());
-        }
+        loadIndex(indexFile, entries);
+        loadIndex(savedIndexFile, savedEntries);
     }
 
-    private static void loadIndex(Path file, Map<String, Entry> destination) throws IOException {
-        if (!Files.exists(file)) return;
-        JSONArray array = new JSONObject(Files.readString(file)).getJSONArray("replays");
-        for (int i = 0; i < array.length(); i++) {
-            Entry entry = fromJson(array.getJSONObject(i));
-            destination.put(entry.id(), entry);
+    /** A missing index is empty. Unreadable entries are skipped, and a damaged index is backed up before it is replaced. */
+    private void loadIndex(Path file, Map<String, Entry> destination) {
+        int skipped = 0;
+        try {
+            Files.createDirectories(file.getParent());
+            if (!Files.exists(file)) return;
+            JSONArray array = new JSONObject(Files.readString(file)).getJSONArray("replays");
+            for (int i = 0; i < array.length(); i++) {
+                try {
+                    Entry entry = fromJson(array.getJSONObject(i));
+                    destination.put(entry.id(), entry);
+                } catch (RuntimeException e) {
+                    skipped++;
+                }
+            }
+            if (skipped == 0) return;
+            logger.warning("Skipped " + skipped + " unreadable entries in " + file);
+        } catch (IOException | RuntimeException e) {
+            logger.warning("Could not read " + file + ", starting empty: " + e.getMessage());
+        }
+        backUp(file);
+    }
+
+    private void backUp(Path file) {
+        Path backup = file.resolveSibling(file.getFileName() + ".damaged-" + System.currentTimeMillis());
+        try {
+            Files.copy(file, backup);
+            logger.warning("Backed up the damaged index to " + backup);
+        } catch (IOException e) {
+            logger.warning("Could not back up " + file + ": " + e.getMessage());
         }
     }
 
@@ -144,12 +156,12 @@ public final class ReplayStore {
                 Entry archived = new Entry(source.id(), source.matchId(), source.ladder(), source.type(),
                         source.arena(), source.startedAt(), source.durationTicks(), List.copyOf(source.participants()),
                         List.copyOf(source.names()), List.copyOf(source.owners()));
+                // Only the writer thread changes savedEntries, so the index is written without holding the lock.
+                Map<String, Entry> updated = new LinkedHashMap<>(savedEntries);
+                updated.put(id, archived);
+                writeAtomically(savedIndexFile, indexBytes(updated));
                 synchronized (this) {
-                    Map<String, Entry> updated = new LinkedHashMap<>(savedEntries);
-                    updated.put(id, archived);
-                    writeAtomically(savedIndexFile, indexBytes(updated));
-                    savedEntries.clear();
-                    savedEntries.putAll(updated);
+                    savedEntries.put(id, archived);
                 }
                 return true;
             } catch (IOException e) {
@@ -161,17 +173,16 @@ public final class ReplayStore {
     /** Removes an archived replay from the saved index and then deletes its file. */
     public CompletableFuture<Boolean> deleteSaved(String id) {
         return CompletableFuture.supplyAsync(() -> {
+            // Only the writer thread changes savedEntries, so the index is written without holding the lock.
+            Map<String, Entry> updated = new LinkedHashMap<>(savedEntries);
+            if (updated.remove(id) == null) return false;
+            try {
+                writeAtomically(savedIndexFile, indexBytes(updated));
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
             synchronized (this) {
-                if (!savedEntries.containsKey(id)) return false;
-                Map<String, Entry> updated = new LinkedHashMap<>(savedEntries);
-                updated.remove(id);
-                try {
-                    writeAtomically(savedIndexFile, indexBytes(updated));
-                } catch (IOException e) {
-                    throw new UncheckedIOException(e);
-                }
-                savedEntries.clear();
-                savedEntries.putAll(updated);
+                savedEntries.remove(id);
             }
             try {
                 Files.deleteIfExists(savedFolder.resolve(id + EXTENSION));
@@ -204,7 +215,8 @@ public final class ReplayStore {
         }, writer);
     }
 
-    private synchronized boolean isRegular(String id) {
+    /** True while the normal copy exists, whether or not the replay is also saved. */
+    public synchronized boolean isRegular(String id) {
         return entries.containsKey(id);
     }
 

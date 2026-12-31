@@ -120,6 +120,33 @@ class ReplayStoreTest {
     }
 
     @Test
+    void damagedSavedEntryIsSkippedAndTheIndexIsBackedUp() throws Exception {
+        ReplayStore store = new ReplayStore(dir, logger(new Captured()), RecordProfiler.create(Logger.getAnonymousLogger(), true));
+        String first = store.newId();
+        String second = store.newId();
+        save(store, first, 1);
+        save(store, second, 2);
+        assertTrue(store.savePermanent(first).get());
+        assertTrue(store.savePermanent(second).get());
+        store.close();
+        Path index = dir.resolve("saved-replays/index.json");
+        JSONObject json = new JSONObject(Files.readString(index));
+        json.getJSONArray("replays").getJSONObject(0).remove("arena");
+        String damaged = json.toString();
+        Files.writeString(index, damaged);
+
+        ReplayStore reopened = new ReplayStore(dir, logger(new Captured()), RecordProfiler.create(Logger.getAnonymousLogger(), true));
+
+        assertEquals(List.of(second), reopened.savedEntries().stream().map(Entry::id).toList());
+        try (var files = Files.list(dir.resolve("saved-replays"))) {
+            Path backup = files.filter(file -> file.getFileName().toString().startsWith("index.json.damaged-"))
+                    .findFirst().orElseThrow();
+            assertEquals(damaged, Files.readString(backup));
+        }
+        reopened.close();
+    }
+
+    @Test
     void corruptIndexLoadsAsEmptyWithAWarning() throws Exception {
         Files.createDirectories(dir.resolve("replays"));
         Files.writeString(dir.resolve("replays/index.json"), "{not json");
